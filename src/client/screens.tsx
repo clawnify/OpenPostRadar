@@ -28,7 +28,7 @@ function savedSort(): QueueSort {
 
 export function Queue({ voices, onError, onCount }: { voices: Voice[]; onError: OnError; onCount: (n: number) => void }) {
   const [posts, setPosts] = useState<Post[] | null>(null);
-  const [total, setTotal] = useState(0);
+  const [total, setTotal] = useState<number | null>(null);
   const [page, setPage] = useState(1);
   const [sort, setSort] = useState<QueueSort>(savedSort);
 
@@ -58,7 +58,9 @@ export function Queue({ voices, onError, onCount }: { voices: Voice[]; onError: 
   useEffect(() => {
     void load(1);
   }, []);
-  useEffect(() => onCount(total), [total]);
+  useEffect(() => {
+    if (total !== null) onCount(total);
+  }, [total]);
 
   if (posts === null) return <p className="text-sm text-muted">Loading…</p>;
   // A card that is approved stays until the person says whether they posted it.
@@ -95,11 +97,11 @@ export function Queue({ voices, onError, onCount }: { voices: Voice[]; onError: 
           onError={onError}
           onChange={(next) => {
             setPosts((list) => (list ?? []).map((x) => (x.id === next.id ? next : x)));
-            if (next.status === "commented" || next.status === "dismissed") setTotal((t) => Math.max(0, t - 1));
+            if (next.status === "commented" || next.status === "dismissed") setTotal((t) => Math.max(0, (t ?? 0) - 1));
           }}
         />
       ))}
-      {posts.length < total && (
+      {total !== null && posts.length < total && (
         <button type="button" className={`${quietClass} justify-self-start`} onClick={() => void load(page + 1)}>
           Show more
         </button>
@@ -193,7 +195,10 @@ export function Searches({ onError, onChanged }: { onError: OnError; onChanged: 
   // Searches sent to the agent from this page; each button says so until reload.
   const [started, setStarted] = useState<Set<string>>(new Set());
 
+  const [runErrors, setRunErrors] = useState<Record<string, string>>({});
+
   async function runOne(id: string) {
+    setRunErrors((errors) => ({ ...errors, [id]: "" }));
     setStarted((s) => new Set(s).add(id));
     try {
       await api.runSearch(id);
@@ -203,7 +208,7 @@ export function Searches({ onError, onChanged }: { onError: OnError; onChanged: 
         next.delete(id);
         return next;
       });
-      onError((e as Error).message);
+      setRunErrors((errors) => ({ ...errors, [id]: (e as Error).message }));
     }
   }
 
@@ -231,7 +236,7 @@ export function Searches({ onError, onChanged }: { onError: OnError; onChanged: 
 
   return (
     <div className="grid max-w-3xl grid-cols-1 gap-5">
-      <WhenItRuns onError={onError} />
+      <WhenItRuns onChanged={onChanged} onSaved={() => setRunErrors({})} />
       <Card title="Add a search" hint="Write it the way you would type it into LinkedIn's search box. Short beats clever.">
         <form
           className="grid gap-3 sm:grid-cols-[1fr_1.4fr_auto] sm:items-end"
@@ -273,11 +278,12 @@ export function Searches({ onError, onChanged }: { onError: OnError; onChanged: 
                 <p className="text-sm font-medium">{s.query}</p>
                 {s.intent && <p className="text-sm text-muted">{s.intent}</p>}
                 <p className="mt-0.5 text-sm text-faint">
-                  Last run {ago(s.last_run_at)}
+                  Last search reported {ago(s.last_run_at)}
                   {s.last_run_at ? ` · ${s.last_found} new` : ""}
                   {s.commented + s.skipped > 0 ? ` · ${s.commented} commented, ${s.skipped} skipped` : ""}
                 </p>
               </div>
+              {runErrors[s.id] && <p role="alert" className="basis-full text-sm text-danger">{runErrors[s.id]}</p>}
               {!s.active && <Pill tone="muted">Paused</Pill>}
               <button type="button" className={quietClass} disabled={started.has(s.id)} onClick={() => void runOne(s.id)}>
                 {started.has(s.id) ? "Run started" : "Run"}
@@ -399,12 +405,28 @@ export function Voices({ voices, onError, onChanged }: { voices: Voice[]; onErro
   );
 }
 
+function scheduleStatus({ settings, live }: RunSchedule) {
+  if (!settings) return "Not scheduled yet.";
+  if (!settings.scheduled) return settings.enabled ? "Not scheduled yet." : "Schedule off.";
+  if (!live) return settings.enabled ? "Schedule status unavailable." : "Schedule paused.";
+  if (live.running) return "Running now.";
+
+  let next = "Paused";
+  if (settings.enabled) {
+    next = live.next_run_at
+      ? `Next run ${new Date(live.next_run_at).toLocaleString(undefined, { timeZone: settings.tz })} (${settings.tz})`
+      : "Next run unavailable";
+  }
+  return `${next} · Last scheduled run ${ago(live.last_run_at)}${live.last_status === "error" ? " (failed)" : ""}`;
+}
+
 /** Which agent runs the searches, and when. Saving creates or updates one schedule on that agent. */
-function WhenItRuns({ onError }: { onError: OnError }) {
+function WhenItRuns({ onChanged, onSaved }: { onChanged: () => void; onSaved: () => void }) {
   const [data, setData] = useState<RunSchedule | null>(null);
   const [draft, setDraft] = useState<RunSettings | null>(null);
   const [busy, setBusy] = useState(false);
   const [note, setNote] = useState("");
+  const [error, setError] = useState("");
 
   const load = () =>
     api
@@ -421,7 +443,7 @@ function WhenItRuns({ onError }: { onError: OnError }) {
           },
         );
       })
-      .catch((e: Error) => onError(e.message));
+      .catch((e: Error) => setError(e.message));
   useEffect(() => {
     void load();
   }, []);
@@ -429,18 +451,19 @@ function WhenItRuns({ onError }: { onError: OnError }) {
   async function act(fn: () => Promise<unknown>, done: string) {
     setBusy(true);
     setNote("");
+    setError("");
     try {
       await fn();
       setNote(done);
     } catch (e) {
-      onError((e as Error).message);
+      setError((e as Error).message);
     } finally {
+      await load();
       setBusy(false);
-      void load();
     }
   }
 
-  if (!data || !draft) return null;
+  if (!data || !draft) return error ? <p role="alert" className="text-sm text-danger">{error}</p> : null;
   if (!data.available)
     return <Card title="When it runs" hint="Scheduling works once the app runs on Clawnify. Until then, ask your agent to run it.">{null}</Card>;
   if (!data.agents.length)
@@ -454,7 +477,14 @@ function WhenItRuns({ onError }: { onError: OnError }) {
         className="grid gap-3 sm:grid-cols-[1.4fr_auto_auto] sm:items-end"
         onSubmit={(e) => {
           e.preventDefault();
-          void act(() => api.saveRunSchedule(draft), "Saved.");
+          void act(async () => {
+            try {
+              await api.saveRunSchedule(draft);
+              onSaved();
+            } finally {
+              onChanged();
+            }
+          }, "Saved.");
         }}
       >
         <Field label="Agent">
@@ -486,13 +516,9 @@ function WhenItRuns({ onError }: { onError: OnError }) {
       </form>
       <div className="mt-4 flex flex-wrap items-center gap-3 border-t border-border pt-4 text-sm">
         <p className="min-w-0 flex-1 text-muted">
-          {saved?.error
-            ? <span className="text-danger">{saved.error}</span>
-            : !saved?.scheduled
-              ? "Not scheduled yet."
-              : live?.running
-                ? "Running now."
-                : `${saved.enabled && live?.next_run_at ? `Next run ${new Date(live.next_run_at).toLocaleString()}` : "Paused"} · last run ${ago(live?.last_run_at ?? null)}${live?.last_status === "error" ? " (failed)" : ""}`}
+          {error || saved?.error
+            ? <span role="alert" className="text-danger">{error || saved?.error}</span>
+            : scheduleStatus(data)}
           {note && <span className="ml-2 text-success">{note}</span>}
         </p>
         {saved?.schedule_id && (
@@ -503,7 +529,7 @@ function WhenItRuns({ onError }: { onError: OnError }) {
           </button>
         )}
         {saved?.scheduled && (
-          <button type="button" className={quietClass} disabled={busy || live?.running} onClick={() => void act(() => api.runNow(), "Run started.")}>
+          <button type="button" className={quietClass} disabled={busy || live?.running} onClick={() => void act(() => api.runNow(), "Run requested.")}>
             Run now
           </button>
         )}

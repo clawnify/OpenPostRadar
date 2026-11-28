@@ -333,6 +333,7 @@ export function registerPosts(app: App) {
           commented_7d: z.number(),
           dismissed_7d: z.number(),
           active_searches: z.number(),
+          schedule_state: z.enum(["unset", "active", "paused", "error"]),
           last_run_at: z.string().nullable(),
         }),
       ),
@@ -343,7 +344,17 @@ export function registerPosts(app: App) {
   app.openapi(overview, async (c) => {
     const org = orgId(c);
     if (!org) return c.json(NO_ORG, 403);
-    return c.json((await counts(org)) as never, 200);
+    const [summary, schedule] = await Promise.all([
+      counts(org),
+      get<{ schedule_id: string | null; enabled: number; error: string | null }>(
+        "SELECT schedule_id, enabled, error FROM run_schedule WHERE org_id = ?", [org],
+      ),
+    ]);
+    let scheduleState: "unset" | "active" | "paused" | "error" = "unset";
+    if (schedule?.error) scheduleState = "error";
+    else if (schedule && !schedule.enabled) scheduleState = "paused";
+    else if (schedule?.schedule_id) scheduleState = "active";
+    return c.json({ ...summary, schedule_state: scheduleState }, 200);
   });
 }
 
