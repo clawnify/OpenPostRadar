@@ -5,7 +5,7 @@ import { useEffect, useState } from "react";
 import { AppNav, reportLocation, type AppNavItem } from "@clawnify/app/client";
 import { ago, api, type Overview, type Voice } from "./api";
 import { History, Queue, Searches, Voices } from "./screens";
-import { primaryClass } from "./ui";
+import { Empty, primaryClass } from "./ui";
 
 type View = "queue" | "history" | "searches" | "voices";
 
@@ -61,9 +61,7 @@ export function App() {
     { id: "voices", label: "Voices", href: "/voices", icon: "users", color: "amber" },
   ];
 
-  // Setup lasts until the first run: a search alone leaves the queue empty with
-  // nothing to say why. Waiting posts end it too, whoever reported them.
-  const setupDone = !!overview && (overview.last_run_at !== null || overview.waiting > 0);
+  const hasActivity = !!overview && (overview.last_run_at !== null || overview.waiting > 0);
   const [title, subtitle] = TITLES[view];
 
   return (
@@ -76,7 +74,7 @@ export function App() {
           <p className="mt-1 text-sm text-muted">{subtitle}</p>
           {overview && view === "queue" && (
             <p className="mt-1 text-sm text-faint">
-              Last run {ago(overview.last_run_at)} · <span className="tnum">{overview.commented_7d}</span> commented this week
+              Last search reported {ago(overview.last_run_at)} · <span className="tnum">{overview.commented_7d}</span> commented this week
             </p>
           )}
         </div>
@@ -86,8 +84,8 @@ export function App() {
         <div className="mt-6">
           {overview === null ? (
             <p className="text-sm text-muted">Loading…</p>
-          ) : view === "queue" && !setupDone ? (
-            <Setup voices={voices.length} searches={overview.active_searches} onGo={go} />
+          ) : view === "queue" && !hasActivity ? (
+            <Setup voices={voices.length} searches={overview.active_searches} schedule={overview.schedule_state} onGo={go} />
           ) : view === "queue" ? (
             <Queue voices={voices} onError={setError} onCount={(n) => setOverview((o) => (o ? { ...o, waiting: n } : o))} />
           ) : view === "history" ? (
@@ -104,7 +102,12 @@ export function App() {
 }
 
 /** First run: a checklist with one step open, until the agent's first run. */
-function Setup({ voices, searches, onGo }: { voices: number; searches: number; onGo: (v: View) => void }) {
+function Setup({ voices, searches, schedule, onGo }: {
+  voices: number; searches: number; schedule: Overview["schedule_state"]; onGo: (v: View) => void;
+}) {
+  if (voices && searches && schedule === "active") {
+    return <Empty title="Schedule saved" hint="Waiting for the first search report. Posts your agent finds will appear here." />;
+  }
   const steps = [
     {
       done: voices > 0,
@@ -121,10 +124,12 @@ function Setup({ voices, searches, onGo }: { voices: number; searches: number; o
       view: "searches" as View,
     },
     {
-      done: false,
-      title: "Let your agent run it",
-      body: "Pick the agent and the time it runs. It searches, skips what you have seen, and queues the rest here with a drafted comment.",
-      action: "Schedule it",
+      done: schedule === "active",
+      title: schedule === "error" ? "Check your schedule" : schedule === "paused" ? "Schedule paused" : "Let your agent run it",
+      body: schedule === "error" ? "Open When it runs to review the save error and try again."
+        : schedule === "paused" ? "Resume the schedule when you want your agent to search automatically."
+        : "Pick the agent and the time it runs. It searches, skips what you have seen, and queues the rest here with a drafted comment.",
+      action: schedule === "unset" ? "Schedule it" : "View schedule",
       view: "searches" as View,
     },
   ];

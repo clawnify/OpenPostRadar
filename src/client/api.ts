@@ -75,6 +75,7 @@ export interface Overview {
   commented_7d: number;
   dismissed_7d: number;
   active_searches: number;
+  schedule_state: "unset" | "active" | "paused" | "error";
   last_run_at: string | null;
 }
 
