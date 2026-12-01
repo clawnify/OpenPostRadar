@@ -7,6 +7,8 @@
 
 [![Deploy with Clawnify](https://app.clawnify.com/deploy-button.svg)](https://app.clawnify.com/deploy?repo=clawnify/OpenPostRadar)
 
+Part of the [Clawnify v1 library](https://www.clawnify.com/v1/linkedin-social-listening?utm_source=github&utm_medium=readme&utm_campaign=OpenPostRadar): working internal apps you add to your workspace and adapt to your business.
+
 Your agent searches LinkedIn for people asking about what you do, skips every post you have already seen, and queues each find with why it matters, a drafted comment and who should post it. You post the comment yourself: nothing goes out on its own. An open-source app template provided by [Clawnify.com](https://clawnify.com).
 
 Think of it as an open-source alternative to social listening tools like **Brand24**, built for one job: finding the conversations worth joining. There is no per-keyword plan, so you add as many searches as you want.
